@@ -1,7 +1,7 @@
 # drams — DEX 实时三元套利监控与仿真系统
 
-基于Go语言实现的只读套利监控系统，通过WebSocket实时监听Polygon Mainnet上Uniswap V3流动性池的价格变动，在内存中计算三元套利机会，并仿真
-Gas 成本后输出净盈利日志。**不执行任何链上交易。**
+基于Go语言实现的只读套利监控系统，通过WebSocket实时监听Polygon Mainnet上Uniswap V3流动性池的价格变动，在内存中计算三元套利机会，
+并仿真Gas成本后输出净盈利日志。**不执行任何链上交易。**
 
 ---
 
@@ -15,21 +15,16 @@ Gas 成本后输出净盈利日志。**不执行任何链上交易。**
 | Docker + Docker Compose plugin | 可选，用于容器部署        |
 | Polygon WebSocket RPC          | Alchemy / Infura |
 
-获取 RPC URL：[alchemy.com](https://alchemy.com) → 创建 App → Polygon → Mainnet → 复制 WebSocket URL
+获取RPC URL：[alchemy.com](https://alchemy.com) → 创建App → Polygon → Mainnet → 复制WebSocket URL
 
 ### 本地运行
 
 ```bash
-mkdir -p logs
-
-# 替换为你的真实 KEY
+# 替换为你的真实 KEY，日志直接输出到终端
 DRAMS_WS_URL="wss://polygon-mainnet.g.alchemy.com/v2/YOUR_KEY" make run
-
-# 另开终端实时查看日志
-tail -f logs/drams.log
 ```
 
-### Docker 运行
+### Docker运行
 
 ```bash
 # 配置 RPC URL
@@ -37,7 +32,7 @@ cp .env.example .env
 # 编辑 .env，填入：DRAMS_WS_URL=wss://polygon-mainnet.g.alchemy.com/v2/YOUR_KEY
 
 make up     # 构建镜像并启动
-make logs   # 实时查看日志
+make logs   # 实时查看日志（JSON 输出到 stdout）
 make down   # 停止
 ```
 
@@ -72,8 +67,8 @@ make help     查看所有目标
               └─────────────┬──────────────┘
                             │ chan PoolAddress（哪个池被更新了）
               ┌─────────────▼──────────────┐
-              │ arbitrage.Engine                 │  ← 枚举所有 A→B→C→A 三元路径
-              │  二分搜索最优输入量           │     虚拟储备公式（单 tick 简化模型）
+              │ arbitrage.Engine           │  ← 枚举所有 A→B→C→A 三元路径
+              │  二分搜索最优输入量           │     虚拟储备公式（单tick简化模型）
               └─────────────┬──────────────┘
                             │ chan Opportunity
               ┌─────────────▼──────────────┐
@@ -82,23 +77,22 @@ make help     查看所有目标
               └─────────────┬──────────────┘
                             │
               ┌─────────────▼──────────────┐
-              │ logger（JSON → 文件）       │
+              │ logger（JSON → stdout）     │
               └────────────────────────────┘
 ```
 
-**并发模型：** 生产者-消费者链，每个阶段一个goroutine，通过有界channel连接。channel满时丢弃事件（记WARN日志），保护
-WebSocket读取不被下游计算积压阻塞。
+**并发模型：** 生产者-消费者链，每个阶段一个goroutine，通过有界channel 连接。channel满时丢弃事件（记WARN日志），保护WebSocket读取不被下游计算积压阻塞。
 
-**断线重连：** 指数退避（1s → 2s → … → 60s上限），最多重试10次，超过后`os.Exit(1)`由Docker `restart: unless-stopped`
-接管。
+**断线重连：** 指数退避（默认1s → 2s → … → 60s上限），重试次数上限可在`config.yaml`的`reconnect`段配置，超过后进程退出，由Docker
+`restart: unless-stopped`接管。
 
 ---
 
 ## 核心设计点
 
-### 1. 虚拟储备 × 单tick简化模型
+### 1. 虚拟储备 × 单 tick 简化模型
 
-Uniswap V3的精确数学需要遍历tick bitmap，复杂度极高。本系统假设每笔套利量在当前tick范围内，退化为恒积公式（虚拟储备）：
+Uniswap V3的精确数学需要遍历 tick bitmap，复杂度极高。本系统假设每笔套利量在当前tick范围内，退化为恒积公式（虚拟储备）：
 
 ```
 x = liquidity × 2^96 / sqrtPriceX96
@@ -110,19 +104,19 @@ amountOut = reserveOut × amountInAfterFee / (reserveIn + amountInAfterFee)
 
 ### 2. 全程`math/big`保证精度
 
-EVM金额均为uint256整数，`float64`会产生截断误差。系统内所有价格、数量、Gas计算均使用标准库`math/big.Int`，无精度损失。
+EVM金额均为uint256整数，`float64` 会产生截断误差。系统内所有价格、数量、Gas计算均使用标准库`math/big.Int`，无精度损失。
 
 ### 3. 路径枚举 + Pool索引
 
-Pool注册表维护`pairIndex`（token对 → 最低fee Pool），三元路径枚举结果启动时缓存。每次Pool更新只重新计算**包含该Pool
-的路径子集**，不全量扫描。
+Pool注册表维护`pairIndex`（token对 → 最低fee Pool），三元路径枚举结果启动时缓存。每次Pool更新只重新计算**包含该Pool的路径子集
+**，不全量扫描。
 
 ### 4. Gas成本动态更新
 
-订阅`newHeads`，每个新区块以`baseFeePerGas + 1.5 gwei`更新`atomic.Pointer[big.Int]`，Simulator无锁读取。固定估算
-450,000 gas（3次V3 Swap）。
+订阅`newHeads`，每个新区块以 `baseFeePerGas + 1.5 gwei`更新`atomic.Pointer[big.Int]`，Simulator无锁读取。固定估算450,000
+gas（3次V3 Swap）。
 
 ### 5. 有界Channel防止背压传导
 
-所有channel均设容量上限（SwapEvent: 1000，PoolUpdate: 100，Opportunity: 100）。满时丢弃并记WARN，保证WebSocket goroutine
-始终能消费链上事件。
+所有channel均设容量上限（SwapEvent: 1000，PoolUpdate: 100，Opportunity: 100）。满时丢弃并记WARN，保证WebSocket
+goroutine始终能消费链上事件。
