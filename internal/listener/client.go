@@ -100,7 +100,7 @@ func (c *Client) connectAndListen(ctx context.Context) error {
 	}
 	defer client.Close()
 
-	c.log.Info("websocket connected", "url", c.wsURL)
+	c.log.Info("websocket connected")
 
 	// 订阅新区块头，用于实时获取 baseFee
 	headCh := make(chan *types.Header, 10)
@@ -141,13 +141,15 @@ func (c *Client) connectAndListen(ctx context.Context) error {
 	}
 }
 
-// subscribeSwapLogs 向节点订阅所有已知池子地址的 Swap 事件日志。
-// Addresses 过滤 + Topics 过滤双重收窄，减少无关日志的网络传输。
+// subscribeSwapLogs 订阅链上所有符合 Uniswap V3 Swap 事件签名的日志。
+//
+// 不在订阅层过滤地址：部分 RPC 提供商（如 Alchemy 免费套餐）对
+// eth_subscribe logs 的地址过滤支持不完整，会导致大部分地址的事件静默丢失。
+// 改为仅过滤 topic0，在 handleLog 中做客户端地址匹配，确保所有已知 pool 的
+// 事件都能被收到。
 func (c *Client) subscribeSwapLogs(ctx context.Context, client *ethclient.Client, ch chan types.Log) (ethereum.Subscription, ethereum.FilterQuery, error) {
-	addrs := c.registry.Addresses()
 	query := ethereum.FilterQuery{
-		Addresses: addrs,
-		Topics:    [][]common.Hash{{swapEventTopic}},
+		Topics: [][]common.Hash{{swapEventTopic}},
 	}
 	sub, err := client.SubscribeFilterLogs(ctx, query, ch)
 	if err != nil {
@@ -163,14 +165,20 @@ func (c *Client) updateGasPrice(head *types.Header) {
 		return
 	}
 	c.gasPrice.Store(new(big.Int).Set(head.BaseFee))
+	c.log.Info("new block", "number", head.Number.Uint64(), "base_fee_gwei", new(big.Int).Div(head.BaseFee, big.NewInt(1e9)).Int64())
 }
 
 // handleLog 解析日志并投递到事件 channel。
+// 先做客户端地址过滤，跳过不属于已知 pool 的事件，再解析 Swap 数据。
 // 使用非阻塞 select：channel 满时直接丢弃，避免阻塞事件循环造成后续日志积压。
 func (c *Client) handleLog(log types.Log) {
+	// 客户端地址过滤：只处理已知 pool 的事件，其他链上合约的同签名事件直接丢弃
+	if c.registry.Get(log.Address) == nil {
+		return
+	}
+
 	ev, err := ParseSwapLog(log)
 	if err != nil {
-		c.log.Debug("skipping non-swap log", "error", err.Error())
 		return
 	}
 

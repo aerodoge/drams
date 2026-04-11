@@ -106,7 +106,7 @@ func run() error {
 		symbols,
 	)
 
-	engine := arbitrage.NewEngine(registry, minInput, maxInput, decimals, opportunities, symbols)
+	engine := arbitrage.NewEngine(registry, minInput, maxInput, decimals, opportunities, symbols, lg)
 	lg.Info("arbitrage engine ready", "paths_enumerated", engine.Len())
 
 	// goroutine 1：Pool Updater

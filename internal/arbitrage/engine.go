@@ -3,7 +3,9 @@ package arbitrage
 import (
 	"math/big"
 	"strings"
+	"sync/atomic"
 
+	"github.com/aerodoge/drams/internal/logger"
 	"github.com/aerodoge/drams/internal/pool"
 	"github.com/ethereum/go-ethereum/common"
 )
@@ -64,6 +66,11 @@ type Engine struct {
 	fallbackBounds inputBounds
 	out            chan<- *Opportunity
 	symbols        map[common.Address]string
+	log            *logger.Logger
+
+	// 诊断计数器：统计评估次数和正毛利次数，每 10000 次触发一次日志快照。
+	evalCount     atomic.Int64
+	positiveCount atomic.Int64
 }
 
 // NewEngine 创建 Engine，并立即枚举所有可行的三元路径。
@@ -76,11 +83,13 @@ func NewEngine(
 	decimals map[common.Address]int,
 	out chan<- *Opportunity,
 	symbols map[common.Address]string,
+	log *logger.Logger,
 ) *Engine {
 	e := &Engine{
 		registry:       registry,
 		out:            out,
 		symbols:        symbols,
+		log:            log,
 		fallbackBounds: inputBounds{min: minInput, max: maxInput},
 	}
 
@@ -187,6 +196,21 @@ func (e *Engine) evaluate(p *Path) {
 	optInput, optOutput := CalcOptimalInput(hops, bounds.min, bounds.max)
 
 	grossPnL := new(big.Int).Sub(optOutput, optInput)
+
+	total := e.evalCount.Add(1)
+	if grossPnL.Sign() > 0 {
+		e.positiveCount.Add(1)
+	}
+	// 每 1000 次评估打印一次诊断快照，方便确认流水线是否正常工作
+	if total%1000 == 0 {
+		positive := e.positiveCount.Load()
+		e.log.Info("arbitrage engine stats",
+			"evaluations", total,
+			"positive_gross_pnl", positive,
+			"ratio_pct", positive*100/total,
+		)
+	}
+
 	if grossPnL.Sign() <= 0 {
 		return // 无套利空间，忽略
 	}
