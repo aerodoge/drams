@@ -1,0 +1,9 @@
+services:
+  drams:
+    build: .
+    restart: unless-stopped
+    environment:
+      - DRAMS_WS_URL=${DRAMS_WS_URL}
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+      - ./logs:/app/logs

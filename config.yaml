@@ -1,0 +1,31 @@
+rpc:
+  # WebSocket RPC endpoint. Override with env var DRAMS_WS_URL (recommended).
+  ws_url: "wss://polygon-mainnet.g.alchemy.com/v2/YOUR_KEY_HERE"
+
+# Seed tokens: arbitrage paths are enumerated only within this set.
+tokens:
+  - symbol: "WMATIC"
+    address: "0x0d500B1d8E8eF31E21C99d1Db9A6444d3ADf1270"
+    decimals: 18
+  - symbol: "USDC"
+    address: "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174"
+    decimals: 6
+  - symbol: "WETH"
+    address: "0x7ceB23fD6bC0adD59E62ac25578270cFf1b9f619"
+    decimals: 18
+  - symbol: "USDT"
+    address: "0xc2132D05D31c914a87C6611C10748AEb04B58e8F"
+    decimals: 6
+
+uniswap_v3:
+  factory_address: "0x1F98431c8aD98523631AE4a59f267346ea31F984"
+  fee_tiers: [500, 3000, 10000]  # 0.05%, 0.3%, 1%
+
+arbitrage:
+  min_input_amount: "1000000000000000000"    # 1 WMATIC (18 decimals)
+  max_input_amount: "100000000000000000000"  # 100 WMATIC
+
+reconnect:
+  max_retries: 10
+  initial_backoff_ms: 1000   # 1s → 2s → 4s … up to max
+  max_backoff_ms: 60000      # 60s cap
